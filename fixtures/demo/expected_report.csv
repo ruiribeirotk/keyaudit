@@ -1,0 +1,9 @@
+host,port,target_user,path,line_number,fingerprint,status,detail
+host1.example,22,aluno,~/.ssh/authorized_keys,1,SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA,reconhecida,
+host1.example,22,aluno,~/.ssh/authorized_keys,2,SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA,reconhecida,
+host1.example,22,aluno,~/.ssh/authorized_keys,3,SHA256:LVC7PY6ur9Dk+WVIYQsgEU2uvTXAor8XoYLl+ZmNyRo,desconhecida,
+host2.example,22,aluno,~/.ssh/authorized_keys,,,arquivo_vazio,
+host3.example,22,aluno,~/.ssh/authorized_keys,,,arquivo_ausente,
+host4.example,22,aluno,~/.ssh/authorized_keys,,,timeout,
+host5.example,22,aluno,~/.ssh/authorized_keys,1,,linha_invalida,tipo ou blob ausente
+host6.example,22,aluno,~/.ssh/authorized_keys,1,SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA,reconhecida,

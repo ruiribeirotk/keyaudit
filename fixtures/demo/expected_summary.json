@@ -1,0 +1,19 @@
+{
+  "_known_fingerprint": "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA",
+  "alvos": 6,
+  "cobertura_coleta": 66.66666666666667,
+  "desconhecidas": 1,
+  "fingerprints_distintos": 2,
+  "formatos_nao_suportados": 0,
+  "leituras_concluidas": 4,
+  "linhas_invalidas": 1,
+  "proporcao_reconhecida": 75.0,
+  "reconhecidas": 3,
+  "resultado_parcial": true,
+  "resultados_coleta": {
+    "arquivo_ausente": 1,
+    "arquivo_vazio": 1,
+    "ok": 3,
+    "timeout": 1
+  }
+}

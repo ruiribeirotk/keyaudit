@@ -1,0 +1,7 @@
+host,port,ssh_user,target_user
+host1.example,22,auditor,aluno
+host2.example,22,auditor,aluno
+host3.example,22,auditor,aluno
+host4.example,22,auditor,aluno
+host5.example,22,auditor,aluno
+host6.example,22,auditor,aluno
