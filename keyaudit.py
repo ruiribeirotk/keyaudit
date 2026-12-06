@@ -1,12 +1,17 @@
-"""KeyAudit: primeira etapa offline, sem dependências externas."""
+"""KeyAudit: auditoria offline ou via cliente OpenSSH, sem pacotes externos."""
 import argparse
 import base64
 import binascii
 import csv
 import hashlib
 import json
+import os
 from pathlib import Path
+import re
+import shlex
+import signal
 import struct
+import subprocess
 import sys
 
 COLUMNS = ['host', 'port', 'target_user', 'path', 'line_number',
@@ -128,6 +133,95 @@ def collect_offline(folder, index):
     return status, metadata['content']
 
 
+
+# Códigos privados do coletor remoto, distintos do 255 usado pelo cliente SSH.
+REMOTE_ERRORS = {20: 'arquivo_ausente', 21: 'conta_inexistente',
+                 22: 'sem_permissao', 23: 'falha_leitura', 24: 'falha_coleta'}
+REMOTE_SCRIPT = r"""
+account=$1
+home=
+[ -r /etc/passwd ] || exit 24
+while IFS=: read -r name password uid gid gecos directory login_shell; do
+    if [ "$name" = "$account" ]; then
+        home=$directory
+        break
+    fi
+done < /etc/passwd
+[ -n "$home" ] || exit 21
+case "$home" in /*) ;; *) exit 24 ;; esac
+[ -d "$home" ] || exit 24
+cd "$home" 2>/dev/null || exit 22
+[ -x . ] || exit 22
+if [ ! -e .ssh ] && [ ! -L .ssh ]; then exit 20; fi
+[ -d .ssh ] || exit 24
+cd .ssh 2>/dev/null || exit 22
+[ -x . ] || exit 22
+if [ ! -e authorized_keys ] && [ ! -L authorized_keys ]; then exit 20; fi
+[ -f authorized_keys ] || exit 24
+[ -r authorized_keys ] || exit 22
+printf 'KEYAUDIT/1\n'
+cat ./authorized_keys || exit 23
+"""
+
+
+def validate_remote_targets(targets):
+    """Restringe entradas antes de qualquer conexão ou comando remoto."""
+    for target in targets:
+        if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:-]*', target['host']):
+            raise ValueError('host inválido: use nome, alias SSH ou IP sem URI')
+        for name in ('ssh_user', 'target_user'):
+            if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*[$]?', target[name]):
+                raise ValueError(f'{name} inválido para coleta remota')
+
+
+def collect_ssh(target, timeout):
+    """Lê somente o authorized_keys da conta local; nunca usa shell local."""
+    command = [
+        'ssh', '-T', '-a', '-x',
+        '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+        '-o', f'ConnectTimeout={timeout}', '-o', 'ConnectionAttempts=1',
+        '-o', 'ClearAllForwardings=yes', '-o', 'PermitLocalCommand=no',
+        '-o', 'ControlMaster=no', '-o', 'ControlPath=none',
+        '-o', 'RemoteCommand=none', '-o', 'ForkAfterAuthentication=no',
+        '-o', 'StdinNull=no', '-o', 'SessionType=default', '-o', 'UpdateHostKeys=no',
+        '-p', target['port'], '-l', target['ssh_user'], target['host'],
+        'sh -s -- ' + shlex.quote(target['target_user']),
+    ]
+    try:
+        # Grupo próprio permite encerrar também ProxyCommand/ProxyJump em timeout.
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, start_new_session=True) as process:
+            try:
+                stdout, _ = process.communicate(REMOTE_SCRIPT.encode('utf-8'), timeout=timeout)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.communicate()
+                return 'timeout', ''
+            if process.returncode != 0:
+                return REMOTE_ERRORS.get(process.returncode, 'falha_ssh'), ''
+        if not stdout.startswith(b'KEYAUDIT/1\n'):
+            return 'falha_coleta', ''
+        try:
+            return 'ok', stdout[len(b'KEYAUDIT/1\n'):].decode('utf-8')
+        except UnicodeError:
+            return 'falha_leitura', ''
+    except OSError:
+        return 'falha_ssh', ''
+
+
+def positive_timeout(value):
+    try:
+        number = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError('timeout deve ser inteiro positivo') from exc
+    if number < 1:
+        raise argparse.ArgumentTypeError('timeout deve ser inteiro positivo')
+    return number
+
+
 def audit(targets, known, collector):
     rows = []
     summary = dict(alvos=len(targets), leituras_concluidas=0, reconhecidas=0,
@@ -178,8 +272,12 @@ def audit(targets, known, collector):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='KeyAudit — auditoria offline de fixtures fictícias')
-    parser.add_argument('--offline', type=Path, required=True, metavar='PASTA')
+    parser = argparse.ArgumentParser(description='KeyAudit — auditoria de autorizações SSH estáticas')
+    modes = parser.add_mutually_exclusive_group(required=True)
+    modes.add_argument('--offline', type=Path, metavar='PASTA')
+    modes.add_argument('--remote', action='store_true', help='coletar via cliente OpenSSH')
+    parser.add_argument('--timeout', type=positive_timeout, default=15,
+                        help='limite total de segundos por alvo remoto (padrão: 15)')
     parser.add_argument('--inventory', type=Path, required=True)
     parser.add_argument('--known', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
@@ -188,9 +286,22 @@ def main(argv=None):
     try:
         targets = load_inventory(args.inventory)
         known = load_known(args.known)
-        if args.output.resolve() in {args.inventory.resolve(), args.known.resolve()} or args.offline.resolve() in args.output.resolve().parents:
+        if args.output.resolve() in {args.inventory.resolve(), args.known.resolve()} or (
+                args.offline and args.offline.resolve() in args.output.resolve().parents):
             raise ValueError('saída não pode substituir entradas ou fixtures')
-        rows, summary, code = audit(targets, known, lambda index: collect_offline(args.offline, index))
+        for source in (args.inventory, args.known):
+            if args.output.exists() and args.output.samefile(source):
+                raise ValueError('saída não pode substituir entradas')
+        if args.output.exists() and not args.overwrite:
+            raise ValueError('saída já existe; use --overwrite para substituir')
+        if not args.output.parent.is_dir() or args.output.is_dir():
+            raise ValueError('caminho de saída inválido')
+        if args.remote:
+            validate_remote_targets(targets)
+            collector = lambda index: collect_ssh(targets[index - 1], args.timeout)
+        else:
+            collector = lambda index: collect_offline(args.offline, index)
+        rows, summary, code = audit(targets, known, collector)
         with args.output.open('w' if args.overwrite else 'x', encoding='utf-8', newline='') as output:
             writer = csv.DictWriter(output, fieldnames=COLUMNS)
             writer.writeheader()
