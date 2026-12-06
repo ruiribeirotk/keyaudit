@@ -2,7 +2,7 @@
 
 Ferramenta educacional para identificar chaves públicas SSH não reconhecidas em autorizações estáticas de contas locais Linux. A motivação é tornar visíveis autorizações que precisam de revisão humana, sem modificar os arquivos auditados.
 
-**Estado atual:** versão incremental com modo offline e coleta remota via OpenSSH. O escopo foi validado pelo aluno; a integração com servidor SSH real ainda não foi verificada. Consulte [SPECIFICATION.md](SPECIFICATION.md) para o escopo completo. Uma chave desconhecida não comprova comprometimento.
+**Estado atual:** versão incremental com modo offline e coleta remota via OpenSSH. O escopo foi validado pelo aluno, que relatou integração bem-sucedida com dois servidores reais no GCP executando Ubuntu 26.04 LTS, usando chave protegida por passphrase. Consulte [SPECIFICATION.md](SPECIFICATION.md) para o escopo completo. Uma chave desconhecida não comprova comprometimento.
 
 ## Funcionalidades disponíveis
 
@@ -15,7 +15,7 @@ Ferramenta educacional para identificar chaves públicas SSH não reconhecidas e
 
 ## Requisitos e instalação
 
-Python 3.10 ou superior. Apenas biblioteca padrão; não é necessário instalar pacotes. Validado nesta entrega em Python 3.15.2 no macOS; outras versões e Linux ainda precisam de verificação. OpenSSH não é necessário para executar a demonstração offline ou os testes principais. O teste adicional de desbloqueio real requer `ssh-keygen`, `ssh-agent`, `ssh-add` e acesso a um terminal; é omitido quando essas ferramentas não estão instaladas. Foi usado para conferir o fingerprint de referência durante o desenvolvimento. Para o modo remoto: executor macOS/Linux, cliente OpenSSH 8.7 ou superior, servidor Linux com shell POSIX, `cat` e cadastro local em `/etc/passwd`. A versão mínima declarada do cliente ainda precisa de teste; o comportamento do cliente foi verificado por simulação nesta entrega.
+Python 3.10 ou superior. Apenas biblioteca padrão; não é necessário instalar pacotes. Os testes automatizados foram executados em Python 3.15.2 no macOS. O aluno também relatou coleta bem-sucedida em servidores Ubuntu 26.04 LTS; isso não estabelece a versão de Python no executor nem valida todas as versões de Linux. OpenSSH não é necessário para executar a demonstração offline ou os testes principais. O teste adicional de desbloqueio real requer `ssh-keygen`, `ssh-agent`, `ssh-add` e acesso a um terminal; é omitido quando essas ferramentas não estão instaladas. Foi usado para conferir o fingerprint de referência durante o desenvolvimento. Para o modo remoto: executor macOS/Linux, cliente OpenSSH 8.7 ou superior, servidor Linux com shell POSIX, `cat` e cadastro local em `/etc/passwd`. A versão mínima declarada do cliente ainda precisa de teste; o comportamento do cliente foi verificado por simulação nesta entrega.
 
 Baixe e extraia o repositório ou clone com Git:
 
@@ -74,7 +74,7 @@ Essa alternativa requer um agente previamente ativo e acessível pela sessão do
 
 Essas opções não são aceitas no modo offline. Uma identidade é selecionada por execução; use execuções separadas se os servidores exigirem chaves diferentes. A saída não pode substituir o arquivo da identidade selecionada.
 
-Esse comando é um exemplo para entradas do operador, não uma demonstração já executada em servidor real. `--remote` e `--offline` são mutuamente exclusivos; um deles é obrigatório. `--timeout` é um inteiro positivo e limita a coleta completa por alvo (padrão: 15 segundos), inclusive autenticação e execução remota. Quando expira, o cliente e os processos no seu grupo são encerrados; os próximos alvos continuam.
+Os comandos acima são exemplos de uso com entradas do operador; o teste real relatado está descrito na seção de validação abaixo. `--remote` e `--offline` são mutuamente exclusivos; um deles é obrigatório. `--timeout` é um inteiro positivo e limita a coleta completa por alvo (padrão: 15 segundos), inclusive autenticação e execução remota. Quando expira, o cliente e os processos no seu grupo são encerrados; os próximos alvos continuam.
 
 O usuário `ssh_user` deve ter permissão de leitura do arquivo de `target_user` e de travessia dos diretórios. O coletor não usa `sudo`. Lê a entrada de `target_user` em `/etc/passwd`, usa o diretório pessoal informado ali e consulta somente `.ssh/authorized_keys`. Não consulta LDAP/NSS nem outros caminhos de autorização. Um pequeno script de leitura é enviado pela entrada padrão do SSH, sem instalar arquivos no servidor.
 
@@ -122,6 +122,12 @@ python3 -m unittest discover -s tests -v
 
 Os testes verificam fingerprint de referência, opções com espaços entre aspas, comentários, repetição, estruturas inválidas, formatos não suportados, cobertura de 50%, códigos de saída, continuidade após falha, saída esperada e recusa de sobrescrita. Os testes não abrem conexões e escrevem resultados temporários fora do repositório. O teste de autenticação cria uma chave Ed25519 descartável protegida por uma passphrase exclusiva de teste, usa um pseudoterminal para responder ao OpenSSH e verifica que o segredo não aparece na saída e que o socket do agente foi removido. Nenhuma identidade real do operador é carregada. Em ambientes que bloqueiam `/dev/tty` ou sockets de agente, essa integração deve ser executada em um terminal com acesso a esses recursos. Há também um cliente SSH executável simulado para verificar argumentos, conteúdo enviado, estados de erro, timeout real do subprocesso e continuidade. O script remoto é executado localmente com cadastro e diretórios fictícios para verificar a resolução do diretório pessoal, arquivo vazio/ausente e permissões. Testes de permissão são omitidos quando executados como root.
 
+### Validação em servidores reais relatada pelo aluno
+
+O aluno informou ter testado o KeyAudit em **dois servidores no Google Cloud Platform (GCP), executando Ubuntu 26.04 LTS**, com **chave SSH de conexão protegida por passphrase**. Relatou CSV e resumo conforme esperado e **nenhuma falha de coleta**.
+
+Esta é uma evidência de integração relatada pelo aluno, complementar aos testes automatizados executados durante o desenvolvimento. Não foram fornecidos o comando exato, versões de Python/OpenSSH, quantidade de contas auditadas ou relatórios para inspeção independente. Não se presume o uso específico de `--unlock-key` nem cobertura de cenários de erro nesse teste real. IPs, nomes de contas, credenciais e dados reais da auditoria não foram publicados.
+
 ## Estrutura
 
 - `keyaudit.py`: CLI, interpretação, comparação, coleta simulada e relatório.
@@ -135,7 +141,7 @@ Os testes verificam fingerprint de referência, opções com espaços entre aspa
 
 Esta entrega aceita somente `ssh-ed25519`, validando a estrutura binária e o tamanho da chave pública; não comprova validade matemática ou possibilidade de autenticação. RSA, ECDSA, chaves de hardware e certificados são sinalizados como não suportados. As opções são separadas para localizar a chave; sua semântica não é avaliada.
 
-Os testes de integração com servidor SSH real permanecem pendentes. Não foram usados servidores ou credenciais reais nesta entrega. O teste com cliente simulado não comprova interoperabilidade com um sshd real. Falhas ao consultar diretórios superiores ao home podem resultar em `falha_coleta`, pois nem sempre é possível distinguir ausência de restrições de acesso. A execução não representa uma fotografia atômica: arquivos podem mudar durante a leitura. Não há banco, web, gestão de identidades, regras de risco ou histórico. O modo offline verifica a lógica e o comportamento após falhas simuladas, sem comprovar a integração com servidores reais.
+A integração com dois servidores Ubuntu 26.04 LTS no GCP foi relatada pelo aluno, conforme a seção de validação. Casos de falha em servidores reais e outras distribuições ainda não têm validação registrada. Os testes automatizados continuam sem usar servidores ou credenciais reais; testes com cliente simulado não substituem essa evidência de integração. Falhas ao consultar diretórios superiores ao home podem resultar em `falha_coleta`, pois nem sempre é possível distinguir ausência de restrições de acesso. A execução não representa uma fotografia atômica: arquivos podem mudar durante a leitura. Não há banco, web, gestão de identidades, regras de risco ou histórico. O modo offline verifica a lógica e o comportamento após falhas simuladas, sem comprovar a integração com servidores reais.
 
 O desenvolvimento é incremental e assistido por IA. O aluno é responsável pela validação. A revisão crítica final segundo disponibilidade, funcionalidade, sustentabilidade e reprodutibilidade será realizada após a implementação completa; o relato TXT será entregue separadamente. Esta versão não conclui o trabalho da disciplina. A licença de distribuição ainda deverá ser decidida pelo autor.
 
