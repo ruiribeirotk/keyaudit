@@ -24,7 +24,7 @@ ERRORS = {'arquivo_ausente', 'conta_inexistente', 'sem_permissao',
 
 
 class UnsupportedKey(ValueError):
-    """Formato fora da primeira etapa."""
+    """Formato fora do suporte atual."""
 
 
 def fingerprint(line):
@@ -62,7 +62,7 @@ def fingerprint(line):
         raise ValueError('tipo ou blob ausente')
     kind, encoded = parts[offset:offset + 2]
     if kind != 'ssh-ed25519':
-        raise UnsupportedKey('primeira etapa aceita somente ssh-ed25519')
+        raise UnsupportedKey('versão atual aceita somente ssh-ed25519')
     try:
         blob = base64.b64decode(encoded, validate=True)
     except (ValueError, binascii.Error) as exc:
@@ -129,6 +129,8 @@ def collect_offline(folder, index):
     if not isinstance(metadata, dict) or set(metadata) - {'status', 'content'}:
         raise ValueError('metadados inválidos')
     status = metadata.get('status')
+    if not isinstance(status, str):
+        raise ValueError('estado de coleta deve ser texto')
     if status in ERRORS:
         return status, ''
     if status != 'ok' or not isinstance(metadata.get('content'), str):
@@ -200,12 +202,14 @@ def collect_ssh(target, timeout, identity=None, env=None):
                               stderr=subprocess.DEVNULL, start_new_session=True, env=env) as process:
             try:
                 stdout, _ = process.communicate(REMOTE_SCRIPT.encode('utf-8'), timeout=timeout)
-            except subprocess.TimeoutExpired:
+            except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
                 process.communicate()
+                if isinstance(exc, KeyboardInterrupt):
+                    raise
                 return 'timeout', ''
             if process.returncode != 0:
                 return REMOTE_ERRORS.get(process.returncode, 'falha_ssh'), ''
@@ -318,6 +322,28 @@ def audit(targets, known, collector):
     return rows, summary, 2 if partial else (1 if summary['desconhecidas'] else 0)
 
 
+
+def write_report(path, rows, overwrite=False):
+    """Publica CSV completo; falha de escrita não destrói a saída anterior."""
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', newline='',
+                                         dir=path.parent, prefix='.keyaudit-',
+                                         suffix='.tmp', delete=False) as output:
+            temporary = Path(output.name)
+            writer = csv.DictWriter(output, fieldnames=COLUMNS)
+            writer.writeheader()
+            writer.writerows(rows)
+        if overwrite:
+            os.replace(temporary, path)
+        else:
+            # Criar sem substituir um arquivo surgido após a validação inicial.
+            os.link(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description='KeyAudit — auditoria de autorizações SSH estáticas')
     modes = parser.add_mutually_exclusive_group(required=True)
@@ -366,10 +392,7 @@ def main(argv=None):
             else:
                 collector = lambda index: collect_offline(args.offline, index)
             rows, summary, code = audit(targets, known, collector)
-        with args.output.open('w' if args.overwrite else 'x', encoding='utf-8', newline='') as output:
-            writer = csv.DictWriter(output, fieldnames=COLUMNS)
-            writer.writeheader()
-            writer.writerows(rows)
+        write_report(args.output, rows, args.overwrite)
         print(json.dumps(summary, ensure_ascii=False, sort_keys=True, indent=2))
         return code
     except KeyboardInterrupt:

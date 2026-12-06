@@ -1,3 +1,8 @@
 __pycache__/
 *.py[cod]
 /report.csv
+
+# Entradas e resultados locais de auditorias reais
+/meus_alvos.csv
+/minhas_chaves.pub
+/auditoria*.csv
