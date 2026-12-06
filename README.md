@@ -15,7 +15,7 @@ Ferramenta educacional para identificar chaves públicas SSH não reconhecidas e
 
 ## Requisitos e instalação
 
-Python 3.10 ou superior. Apenas biblioteca padrão; não é necessário instalar pacotes. Validado nesta entrega em Python 3.15.2 no macOS; outras versões e Linux ainda precisam de verificação. OpenSSH não é necessário para executar a demonstração ou os testes. Foi usado para conferir o fingerprint de referência durante o desenvolvimento. Para o modo remoto: executor macOS/Linux, cliente OpenSSH 8.7 ou superior, servidor Linux com shell POSIX, `cat` e cadastro local em `/etc/passwd`. A versão mínima declarada do cliente ainda precisa de teste; o comportamento do cliente foi verificado por simulação nesta entrega.
+Python 3.10 ou superior. Apenas biblioteca padrão; não é necessário instalar pacotes. Validado nesta entrega em Python 3.15.2 no macOS; outras versões e Linux ainda precisam de verificação. OpenSSH não é necessário para executar a demonstração offline ou os testes principais. O teste adicional de desbloqueio real requer `ssh-keygen`, `ssh-agent`, `ssh-add` e acesso a um terminal; é omitido quando essas ferramentas não estão instaladas. Foi usado para conferir o fingerprint de referência durante o desenvolvimento. Para o modo remoto: executor macOS/Linux, cliente OpenSSH 8.7 ou superior, servidor Linux com shell POSIX, `cat` e cadastro local em `/etc/passwd`. A versão mínima declarada do cliente ainda precisa de teste; o comportamento do cliente foi verificado por simulação nesta entrega.
 
 Baixe e extraia o repositório ou clone com Git:
 
@@ -43,11 +43,36 @@ O programa recusa sobrescrever uma saída existente. Para repetir a demonstraç�
 
 Use somente servidores e contas que você tem autorização para auditar. Prepare previamente o inventário e a lista de chaves públicas reconhecidas. O arquivo de inventário tem o mesmo formato do modo offline; o inventário de demonstração contém hosts fictícios e não serve para uma coleta real.
 
-A autenticação deve estar configurada no cliente OpenSSH, por exemplo com chave já disponível no agente local e uma entrada em `~/.ssh/config`. A identidade do servidor deve ter sido verificada e registrada em `known_hosts` por um procedimento confiável. O programa mantém `StrictHostKeyChecking=yes` e não pede senhas nem confirmações interativas. Não é necessário copiar credenciais para o inventário ou para este repositório.
+A autenticação deve estar configurada no cliente OpenSSH, por exemplo com chave já disponível no agente local e uma entrada em `~/.ssh/config`. A identidade do servidor deve ter sido verificada e registrada em `known_hosts` por um procedimento confiável. O programa mantém `StrictHostKeyChecking=yes`. As coletas não pedem senha da conta remota nem confirmação da identidade do servidor. Para uma chave protegida por passphrase, use a preparação descrita a seguir. Não é necessário copiar credenciais para o inventário ou para este repositório.
 
 ```sh
 python3 keyaudit.py --remote --inventory meus_alvos.csv --known minhas_chaves.pub --output auditoria.csv --timeout 15
 ```
+
+### Chave de conexão protegida por passphrase
+
+Selecione o arquivo da sua chave **privada de conexão** com `--identity`. Ele é diferente do arquivo de chaves públicas reconhecidas passado em `--known`. Execute no Terminal do Mac ou Linux:
+
+```sh
+python3 keyaudit.py --remote --inventory meus_alvos.csv --known minhas_chaves.pub --output auditoria.csv --identity ~/.ssh/id_ed25519 --unlock-key --timeout 15
+```
+
+Antes de conectar aos alvos, o KeyAudit inicia um `ssh-agent` temporário e chama `ssh-add`. O próprio OpenSSH pede a passphrase no terminal, sem exibir o que você digita. Ela não passa pelo código Python, CSV, inventário ou argumentos. Não envie sua passphrase ao chat e não a inclua em arquivos do projeto.
+
+Após o desbloqueio, a mesma identidade é reutilizada durante a execução; não há um pedido de passphrase para cada alvo. `ssh-add` pode permitir novas tentativas se a passphrase estiver incorreta. Se o desbloqueio falhar ou for cancelado, nenhuma coleta começa, e o programa retorna código 2. O agente temporário é encerrado ao sair, inclusive em erros, e o agente já existente do operador não é alterado. A chave privada original não é modificada.
+
+A opção `--unlock-key` requer `--identity`, `ssh-agent`, `ssh-add` e um terminal interativo. O tempo gasto digitando a passphrase não faz parte do timeout por alvo. A coleta seguinte mantém `BatchMode=yes`, timeout e verificação de host. O agente não é encaminhado ao servidor.
+
+Se estiver executando sem terminal interativo, carregue a identidade previamente na sua sessão:
+
+```sh
+ssh-add ~/.ssh/id_ed25519
+python3 keyaudit.py --remote --inventory meus_alvos.csv --known minhas_chaves.pub --output auditoria.csv --identity ~/.ssh/id_ed25519 --timeout 15
+```
+
+Essa alternativa requer um agente previamente ativo e acessível pela sessão do programa; sua duração e remoção ficam sob controle do operador. Sem `--identity` e sem `--unlock-key`, o comportamento anterior, baseado na configuração OpenSSH do operador, é preservado. `--identity` também funciona sem desbloqueio quando a chave é utilizável sem interação. Configurações locais podem adicionar outras identidades; `IdentitiesOnly=yes` limita a seleção às identidades explicitamente configuradas.
+
+Essas opções não são aceitas no modo offline. Uma identidade é selecionada por execução; use execuções separadas se os servidores exigirem chaves diferentes. A saída não pode substituir o arquivo da identidade selecionada.
 
 Esse comando é um exemplo para entradas do operador, não uma demonstração já executada em servidor real. `--remote` e `--offline` são mutuamente exclusivos; um deles é obrigatório. `--timeout` é um inteiro positivo e limita a coleta completa por alvo (padrão: 15 segundos), inclusive autenticação e execução remota. Quando expira, o cliente e os processos no seu grupo são encerrados; os próximos alvos continuam.
 
@@ -95,7 +120,7 @@ Códigos de saída:
 python3 -m unittest discover -s tests -v
 ```
 
-Os testes verificam fingerprint de referência, opções com espaços entre aspas, comentários, repetição, estruturas inválidas, formatos não suportados, cobertura de 50%, códigos de saída, continuidade após falha, saída esperada e recusa de sobrescrita. Os testes não abrem conexões e escrevem resultados temporários fora do repositório. Há também um cliente SSH executável simulado para verificar argumentos, conteúdo enviado, estados de erro, timeout real do subprocesso e continuidade. O script remoto é executado localmente com cadastro e diretórios fictícios para verificar a resolução do diretório pessoal, arquivo vazio/ausente e permissões. Testes de permissão são omitidos quando executados como root.
+Os testes verificam fingerprint de referência, opções com espaços entre aspas, comentários, repetição, estruturas inválidas, formatos não suportados, cobertura de 50%, códigos de saída, continuidade após falha, saída esperada e recusa de sobrescrita. Os testes não abrem conexões e escrevem resultados temporários fora do repositório. O teste de autenticação cria uma chave Ed25519 descartável protegida por uma passphrase exclusiva de teste, usa um pseudoterminal para responder ao OpenSSH e verifica que o segredo não aparece na saída e que o socket do agente foi removido. Nenhuma identidade real do operador é carregada. Em ambientes que bloqueiam `/dev/tty` ou sockets de agente, essa integração deve ser executada em um terminal com acesso a esses recursos. Há também um cliente SSH executável simulado para verificar argumentos, conteúdo enviado, estados de erro, timeout real do subprocesso e continuidade. O script remoto é executado localmente com cadastro e diretórios fictícios para verificar a resolução do diretório pessoal, arquivo vazio/ausente e permissões. Testes de permissão são omitidos quando executados como root.
 
 ## Estrutura
 
@@ -103,6 +128,7 @@ Os testes verificam fingerprint de referência, opções com espaços entre aspa
 - `fixtures/demo/`: entradas inteiramente fictícias e resultados esperados; nenhuma chave privada.
 - `tests/test_keyaudit.py`: testes do processamento offline.
 - `tests/test_ssh.py`: testes da coleta remota com cliente simulado e script local.
+- `tests/test_auth.py`: seleção da identidade, falhas de desbloqueio, limpeza do agente e integração local com chave descartável protegida por passphrase.
 - `SPECIFICATION.md`: proposta de referência cujo escopo foi validado pelo aluno.
 
 ## Limitações e próximas etapas
@@ -120,3 +146,6 @@ O desenvolvimento é incremental e assistido por IA. O aluno é responsável pel
 - [Formato de chave Ed25519 no SSH — RFC 8709](https://www.rfc-editor.org/rfc/rfc8709.html)
 - [Avaliação de artefatos SBSeg 2026](https://doc-artefatos.github.io/sbseg2026/)
 - Enunciado da disciplina fornecido pelo professor, não incluído nesta publicação.
+
+- [Desbloqueio de identidades com ssh-add](https://man.openbsd.org/ssh-add.1)
+- [Agente de autenticação ssh-agent](https://man.openbsd.org/ssh-agent.1)

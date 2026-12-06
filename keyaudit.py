@@ -3,6 +3,7 @@ import argparse
 import base64
 import binascii
 import csv
+from contextlib import contextmanager, ExitStack
 import hashlib
 import json
 import os
@@ -13,6 +14,8 @@ import signal
 import struct
 import subprocess
 import sys
+import tempfile
+import time
 
 COLUMNS = ['host', 'port', 'target_user', 'path', 'line_number',
            'fingerprint', 'status', 'detail']
@@ -174,7 +177,7 @@ def validate_remote_targets(targets):
                 raise ValueError(f'{name} inválido para coleta remota')
 
 
-def collect_ssh(target, timeout):
+def collect_ssh(target, timeout, identity=None, env=None):
     """Lê somente o authorized_keys da conta local; nunca usa shell local."""
     command = [
         'ssh', '-T', '-a', '-x',
@@ -184,13 +187,17 @@ def collect_ssh(target, timeout):
         '-o', 'ControlMaster=no', '-o', 'ControlPath=none',
         '-o', 'RemoteCommand=none', '-o', 'ForkAfterAuthentication=no',
         '-o', 'StdinNull=no', '-o', 'SessionType=default', '-o', 'UpdateHostKeys=no',
-        '-p', target['port'], '-l', target['ssh_user'], target['host'],
-        'sh -s -- ' + shlex.quote(target['target_user']),
     ]
+    if identity is not None:
+        command.extend(['-i', str(identity), '-o', 'IdentitiesOnly=yes'])
+    if env is not None:
+        command.extend(['-o', 'IdentityAgent=' + env['SSH_AUTH_SOCK']])
+    command.extend(['-p', target['port'], '-l', target['ssh_user'], target['host'],
+                    'sh -s -- ' + shlex.quote(target['target_user'])])
     try:
         # Grupo próprio permite encerrar também ProxyCommand/ProxyJump em timeout.
         with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL, start_new_session=True) as process:
+                              stderr=subprocess.DEVNULL, start_new_session=True, env=env) as process:
             try:
                 stdout, _ = process.communicate(REMOTE_SCRIPT.encode('utf-8'), timeout=timeout)
             except subprocess.TimeoutExpired:
@@ -210,6 +217,46 @@ def collect_ssh(target, timeout):
             return 'falha_leitura', ''
     except OSError:
         return 'falha_ssh', ''
+
+
+
+@contextmanager
+def unlocked_identity(identity):
+    """Delega o segredo ao ssh-add e limita o agente à duração da auditoria."""
+    try:
+        terminal = open('/dev/tty', 'r+b', buffering=0)
+    except OSError as exc:
+        raise ValueError('--unlock-key requer terminal interativo; execute no Terminal ou carregue a chave previamente no ssh-agent e omita --unlock-key') from exc
+    with terminal, tempfile.TemporaryDirectory(prefix='ka-') as folder:
+        socket = str(Path(folder) / 'agent')
+        env = dict(os.environ, SSH_AUTH_SOCK=socket, SSH_ASKPASS_REQUIRE='never')
+        # Não reutilizar PID nem agente do operador. O socket explícito é passado
+        # tanto ao ssh-add quanto ao SSH, mesmo se houver IdentityAgent no config.
+        env.pop('SSH_AGENT_PID', None)
+        with subprocess.Popen(['ssh-agent', '-D', '-a', socket],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL) as agent:
+            try:
+                deadline = time.monotonic() + 3
+                while not Path(socket).exists():
+                    if agent.poll() is not None or time.monotonic() >= deadline:
+                        raise ValueError('não foi possível iniciar o agente SSH temporário')
+                    time.sleep(0.02)
+                print('Desbloqueie a chave de conexão no terminal (OpenSSH).', file=sys.stderr)
+                result = subprocess.run(['ssh-add', '-k', str(identity)],
+                                        stdin=terminal, stdout=terminal, stderr=terminal,
+                                        env=env, check=False)
+                if result.returncode != 0:
+                    raise ValueError('chave não desbloqueada ou operação cancelada; nenhuma coleta iniciada')
+                yield env
+            finally:
+                if agent.poll() is None:
+                    agent.terminate()
+                try:
+                    agent.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    agent.kill()
+                    agent.wait()
 
 
 def positive_timeout(value):
@@ -282,6 +329,10 @@ def main(argv=None):
     parser.add_argument('--known', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--overwrite', action='store_true')
+    parser.add_argument('--identity', type=Path, metavar='CHAVE_PRIVADA',
+                        help='chave local de conexão (distinta da lista --known)')
+    parser.add_argument('--unlock-key', action='store_true',
+                        help='desbloquear --identity via ssh-add em agente temporário')
     args = parser.parse_args(argv)
     try:
         targets = load_inventory(args.inventory)
@@ -296,18 +347,34 @@ def main(argv=None):
             raise ValueError('saída já existe; use --overwrite para substituir')
         if not args.output.parent.is_dir() or args.output.is_dir():
             raise ValueError('caminho de saída inválido')
+        if args.offline and (args.identity is not None or args.unlock_key):
+            raise ValueError('--identity e --unlock-key exigem --remote')
+        if args.unlock_key and args.identity is None:
+            raise ValueError('--unlock-key exige --identity')
+        identity = args.identity.expanduser().resolve() if args.identity is not None else None
+        if identity is not None:
+            if not identity.is_file():
+                raise ValueError('arquivo de chave de conexão inexistente ou inválido')
+            if args.output.resolve() == identity or (args.output.exists() and args.output.samefile(identity)):
+                raise ValueError('saída não pode substituir a chave de conexão')
         if args.remote:
             validate_remote_targets(targets)
-            collector = lambda index: collect_ssh(targets[index - 1], args.timeout)
-        else:
-            collector = lambda index: collect_offline(args.offline, index)
-        rows, summary, code = audit(targets, known, collector)
+        with ExitStack() as stack:
+            env = stack.enter_context(unlocked_identity(identity)) if args.unlock_key else None
+            if args.remote:
+                collector = lambda index: collect_ssh(targets[index - 1], args.timeout, identity, env)
+            else:
+                collector = lambda index: collect_offline(args.offline, index)
+            rows, summary, code = audit(targets, known, collector)
         with args.output.open('w' if args.overwrite else 'x', encoding='utf-8', newline='') as output:
             writer = csv.DictWriter(output, fieldnames=COLUMNS)
             writer.writeheader()
             writer.writerows(rows)
         print(json.dumps(summary, ensure_ascii=False, sort_keys=True, indent=2))
         return code
+    except KeyboardInterrupt:
+        print('Operação cancelada pelo usuário.', file=sys.stderr)
+        return 2
     except (OSError, ValueError, UnicodeError) as exc:
         print(f'Erro: {exc}', file=sys.stderr)
         return 2
