@@ -144,7 +144,7 @@ Esta entrega aceita somente `ssh-ed25519`, validando a estrutura binária e o ta
 
 A integração com dois servidores Ubuntu 26.04 LTS no GCP foi relatada pelo aluno, conforme a seção de validação. Casos de falha em servidores reais e outras distribuições ainda não têm validação registrada. Os testes automatizados continuam sem usar servidores ou credenciais reais; testes com cliente simulado não substituem essa evidência de integração. Falhas ao consultar diretórios superiores ao home podem resultar em `falha_coleta`, pois nem sempre é possível distinguir ausência de restrições de acesso. A execução não representa uma fotografia atômica: arquivos podem mudar durante a leitura. Não há banco, web, gestão de identidades, regras de risco ou histórico. O modo offline verifica a lógica e o comportamento após falhas simuladas, sem comprovar a integração com servidores reais.
 
-O desenvolvimento é incremental e assistido por IA. O aluno é responsável pela validação. A revisão crítica por IA segundo disponibilidade, funcionalidade, sustentabilidade e reprodutibilidade está registrada abaixo; o relato TXT e a análise final do aluno continuam pendentes. Esta versão não conclui o trabalho da disciplina. A licença de distribuição ainda deverá ser decidida pelo autor.
+O desenvolvimento é incremental e assistido por IA. O aluno é responsável pela validação. A revisão crítica por IA segundo disponibilidade, funcionalidade, sustentabilidade e reprodutibilidade está registrada abaixo; o relato TXT e a análise final do aluno continuam pendentes. Esta versão não conclui o trabalho da disciplina. A licença MIT foi escolhida pelo aluno e está disponível em [LICENSE](LICENSE).
 
 ## Revisão crítica por IA — 6 de dezembro de 2026
 
@@ -154,7 +154,7 @@ Revisão conduzida no Codex a pedido do aluno, a partir do estado do repositóri
 
 | Critério | Evidências e avaliação | Pendências ou limites |
 | --- | --- | --- |
-| Disponibilidade | Repositório público acessível, código, README, especificação, exemplos fictícios e testes versionados. | Falta escolher e publicar uma licença. A disponibilidade pública, isoladamente, não explicita os termos de reutilização. |
+| Disponibilidade | Repositório público acessível, código, README, especificação, exemplos fictícios e testes versionados. | Pendência de licença resolvida após a revisão: o aluno escolheu MIT e o texto foi incluído em `LICENSE`. |
 | Funcionalidade | Comparação SHA256, CSV, cobertura, continuidade, timeout e desbloqueio de chave cobertos por testes; integração com dois servidores Ubuntu 26.04 LTS no GCP relatada pelo aluno. | Suporte restrito a Ed25519; falhas em servidores reais e outras distribuições não foram verificadas nesta revisão. |
 | Sustentabilidade | Biblioteca padrão, funções separadas para coleta e processamento, escopo pequeno, limitações e comportamento documentados, testes de regressão. | Código e testes foram revisados pela mesma IA que apoiou o desenvolvimento. A análise e responsabilidade finais continuam com o aluno. |
 | Reprodutibilidade | Demonstração offline executada em diretório temporário sem entradas locais; CSV e resumo coincidiram com as referências. Suíte final com 27 testes passando em Python 3.15.2/macOS, incluindo chave descartável protegida. | Versões mínimas Python 3.10/OpenSSH 8.7 não foram executadas diretamente. O teste de passphrase requer ferramentas OpenSSH e acesso a pseudoterminal e socket de agente. |
@@ -172,9 +172,13 @@ Revisão conduzida no Codex a pedido do aluno, a partir do estado do repositóri
 
 Após as correções, os **27 testes passaram**, sem testes omitidos nessa execução. Uma reprodução adicional, em diretório limpo com cópia apenas do programa e fixtures públicas, confirmou CSV byte a byte e igualdade dos totais esperados. O código de saída 2 da demonstração é esperado por incluir falhas simuladas. A sintaxe também foi aceita pela gramática Python 3.10; isso não substitui execução no interpretador mínimo declarado.
 
-A revisão considera o artefato funcional para o escopo educacional documentado, com evidências de reprodução offline e integração relatada pelo aluno. Permanecem pendentes a decisão de licença, a verificação das versões mínimas, a consolidação do relato TXT e a validação das conclusões pelo aluno.
+A revisão considera o artefato funcional para o escopo educacional documentado, com evidências de reprodução offline e integração relatada pelo aluno. Após a revisão, o aluno escolheu a licença MIT, publicada em `LICENSE`. Permanecem pendentes a verificação das versões mínimas, a consolidação do relato TXT e a validação das conclusões pelo aluno.
 
 Foram mantidos um único programa pequeno, suporte Ed25519 e ausência de banco, web ou histórico. Não se propõem novos algoritmos, plataforma ou infraestrutura de testes remotos obrigatória, pois ampliariam o escopo validado. O relato final deverá registrar os achados, as correções e a avaliação do aluno sobre estas decisões, além da identificação dos modelos usados nas etapas do trabalho.
+
+## Licença
+
+Distribuído sob a [licença MIT](LICENSE). Copyright (c) 2026 Rui Ribeiro. A escolha foi feita pelo aluno após comparação das opções de licenciamento.
 
 ## Referências
 
